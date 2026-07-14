@@ -5,7 +5,7 @@ export const winstonConfig: winston.LoggerOptions = {
     new winston.transports.Console({
       format: winston.format.combine(
         winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-        winston.format.colorize(),
+        winston.format.colorize({ all: true }),
         winston.format.printf(({ level, message, timestamp, context }) => {
           const ctx = context ? ` [${context}]` : '';
           return `[${timestamp}] [${level}]${ctx} ${message}`;

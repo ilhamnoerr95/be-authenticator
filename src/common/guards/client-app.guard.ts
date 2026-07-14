@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
+import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../module/prisma/prisma.service';
 
 @Injectable()
@@ -19,7 +20,12 @@ export class ClientAppGuard implements CanActivate {
       where: { clientId },
     });
 
-    if (!clientApp || (clientApp as any).clientSecret !== clientSecret) {
+    if (!clientApp) {
+      throw new UnauthorizedException('Invalid client credentials');
+    }
+
+    const isSecretValid = await bcrypt.compare(clientSecret, clientApp.clientSecret);
+    if (!isSecretValid) {
       throw new UnauthorizedException('Invalid client credentials');
     }
 

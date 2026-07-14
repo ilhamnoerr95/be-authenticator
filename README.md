@@ -33,6 +33,7 @@ Buat file `.env` di root project:
 ```env
 DATABASE_URL="postgresql://user:password@localhost:5432/be_authenticator"
 ENCRYPTION_KEY="<64-karakter-hex>"   # generate: openssl rand -hex 32
+ADMIN_API_KEY="<64-karakter-hex>"    # generate: openssl rand -hex 32
 APP_NAME="MyApp Authenticator"
 PORT=3000
 ```
@@ -65,30 +66,70 @@ Swagger docs di `http://localhost:3000/api/docs`
 
 ## Cara Daftarkan Aplikasi (ClientApp)
 
-Setiap aplikasi yang ingin menggunakan 2FA service ini perlu memiliki `clientId` dan `clientSecret`. Ini dilakukan **satu kali** saat onboarding aplikasi baru.
+Setiap aplikasi yang ingin menggunakan 2FA service ini perlu memiliki `clientId` dan `clientSecret`. Registrasi dilakukan melalui **Admin API**.
 
-Masukkan data ke tabel `ClientApp` di database (bisa via Prisma Studio atau SQL langsung):
+### Registrasi via Admin API (Rekomendasi)
 
-```sql
-INSERT INTO "ClientApp" (id, name, "clientId", "clientSecret", "createdAt", "updatedAt")
-VALUES (
-  gen_random_uuid(),
-  'Nama Aplikasi Saya',
-  'my-app-client-id',
-  'my-app-client-secret-yang-kuat',
-  NOW(),
-  NOW()
-);
+```http
+POST http://localhost:3000/api/v1/admin/client-apps
+x-admin-key: <ADMIN_API_KEY dari .env>
+Content-Type: application/json
+
+{
+  "name": "Nama Aplikasi Saya"
+}
 ```
 
-Atau gunakan Prisma Studio:
-
-```bash
-pnpm prisma studio
-# Buka http://localhost:5555, masuk ke tabel ClientApp, tambah record baru
+Response:
+```json
+{
+  "id": "uuid-auto-generated",
+  "name": "Nama Aplikasi Saya",
+  "clientId": "nama-aplikasi-saya-a3f8b2",
+  "clientSecret": "64-karakter-hex-random-hanya-tampil-sekali-ini...",
+  "createdAt": "2026-07-14T10:00:00.000Z",
+  "message": "Simpan clientSecret ini! Tidak bisa dilihat lagi setelah ini."
+}
 ```
 
-Simpan `clientId` dan `clientSecret` di secret manager aplikasi Anda. Dua nilai ini wajib dikirim di setiap request ke BE Authenticator.
+**Penting:**
+- `clientId` di-generate otomatis dari nama aplikasi + random suffix (contoh: `my-ecommerce-app-a3f8b2`)
+- `clientSecret` di-generate random 64 karakter hex dan **di-hash sebelum disimpan ke database**
+- `clientSecret` **hanya ditampilkan sekali** pada saat registrasi — tidak bisa dilihat lagi setelah ini
+- Jika hilang, harus register ulang aplikasi baru
+
+### Lihat Daftar Client Apps
+
+```http
+GET http://localhost:3000/api/v1/admin/client-apps
+x-admin-key: <ADMIN_API_KEY dari .env>
+```
+
+Response (tanpa secret):
+```json
+[
+  {
+    "id": "uuid",
+    "name": "Nama Aplikasi Saya",
+    "clientId": "nama-aplikasi-saya-a3f8b2",
+    "createdAt": "2026-07-14T10:00:00.000Z",
+    "updatedAt": "2026-07-14T10:00:00.000Z"
+  }
+]
+```
+
+### Setelah Registrasi
+
+Simpan `clientId` dan `clientSecret` di environment BE Aplikasi Anda:
+
+```env
+# .env di BE Aplikasi (bukan di BE Authenticator)
+AUTHENTICATOR_URL="http://localhost:3000"
+AUTHENTICATOR_CLIENT_ID="nama-aplikasi-saya-a3f8b2"
+AUTHENTICATOR_CLIENT_SECRET="64-karakter-hex-yang-tadi-dicopy..."
+```
+
+Dua nilai ini wajib dikirim di setiap request ke BE Authenticator sebagai header `x-client-id` dan `x-client-secret`.
 
 ---
 
@@ -132,6 +173,19 @@ User                  Frontend (FE)          Backend Aplikasi (BE)     BE Authen
 
 ---
 
+### Fase 0: Registrasi Aplikasi (Sekali Saja)
+
+Sebelum bisa menggunakan 2FA service, aplikasi harus terdaftar sebagai ClientApp.
+
+```
+Admin/DevOps → POST /api/v1/admin/client-apps → Dapat clientId & clientSecret
+            → Simpan di env BE Aplikasi
+```
+
+Lihat bagian [Cara Daftarkan Aplikasi](#cara-daftarkan-aplikasi-clientapp) di atas.
+
+---
+
 ### Fase 1: Register User
 
 Sebelum bisa setup 2FA, user harus terdaftar di BE Authenticator. Ini biasanya dilakukan saat user pertama kali login atau daftar di aplikasi Anda.
@@ -140,8 +194,8 @@ Sebelum bisa setup 2FA, user harus terdaftar di BE Authenticator. Ini biasanya d
 
 ```http
 POST http://localhost:3000/api/v1/auth/register
-x-client-id: my-app-client-id
-x-client-secret: my-app-client-secret-yang-kuat
+x-client-id: nama-aplikasi-saya-a3f8b2
+x-client-secret: 64-karakter-hex-secret-anda
 Content-Type: application/json
 
 {
@@ -175,8 +229,8 @@ Dipanggil saat user klik tombol "Aktifkan 2FA" di settings profil.
 
 ```http
 POST http://localhost:3000/api/v1/two-factors/setup
-x-client-id: my-app-client-id
-x-client-secret: my-app-client-secret-yang-kuat
+x-client-id: nama-aplikasi-saya-a3f8b2
+x-client-secret: 64-karakter-hex-secret-anda
 Content-Type: application/json
 
 {
@@ -222,8 +276,8 @@ Setelah scan QR, user harus memasukkan kode OTP pertama sebagai konfirmasi bahwa
 
 ```http
 POST http://localhost:3000/api/v1/two-factors/verify
-x-client-id: my-app-client-id
-x-client-secret: my-app-client-secret-yang-kuat
+x-client-id: nama-aplikasi-saya-a3f8b2
+x-client-secret: 64-karakter-hex-secret-anda
 Content-Type: application/json
 
 {
@@ -266,8 +320,8 @@ User buka Google Auth App → lihat kode 6 digit → masukkan di FE
 
 ```http
 POST http://localhost:3000/api/v1/two-factors/validate
-x-client-id: my-app-client-id
-x-client-secret: my-app-client-secret-yang-kuat
+x-client-id: nama-aplikasi-saya-a3f8b2
+x-client-secret: 64-karakter-hex-secret-anda
 Content-Type: application/json
 
 {
@@ -294,8 +348,8 @@ Dipanggil saat user klik "Matikan 2FA" di settings. Butuh OTP sebagai konfirmasi
 
 ```http
 POST http://localhost:3000/api/v1/two-factors/disable
-x-client-id: my-app-client-id
-x-client-secret: my-app-client-secret-yang-kuat
+x-client-id: nama-aplikasi-saya-a3f8b2
+x-client-secret: 64-karakter-hex-secret-anda
 Content-Type: application/json
 
 {
@@ -314,17 +368,56 @@ Response:
 
 ---
 
+### Fase 6: Recovery — Reset 2FA (Admin)
+
+Dipanggil saat user kehilangan akses ke TOTP app (HP hilang, app terhapus) **dan** tidak punya backup codes. Hanya bisa dilakukan oleh admin setelah verifikasi identitas user.
+
+```http
+POST http://localhost:3000/api/v1/admin/two-factors/reset
+x-admin-key: <ADMIN_API_KEY>
+Content-Type: application/json
+
+{
+  "userId": "uuid-internal-di-authenticator"
+}
+```
+
+Response:
+```json
+{
+  "success": true,
+  "message": "2FA has been reset for user budi@gmail.com. User can setup 2FA again."
+}
+```
+
+**Alur recovery:**
+1. User lapor ke support: "HP saya hilang / TOTP app terhapus"
+2. Support verifikasi identitas user (email, KTP, dsb.)
+3. Admin call endpoint reset di atas
+4. 2FA user di-reset (secret dihapus, flag dimatikan)
+5. User login normal (tanpa 2FA)
+6. User bisa setup 2FA lagi dari awal
+
+---
+
 ## API Reference
 
 Base URL: `http://localhost:3000/api/v1`
 
-Semua endpoint butuh header:
+### Admin (butuh header `x-admin-key`)
+
+| Method | Endpoint | Deskripsi |
+|--------|----------|-----------|
+| `POST` | `/admin/client-apps` | Registrasi aplikasi baru, dapat clientId & clientSecret |
+| `GET` | `/admin/client-apps` | Lihat daftar semua aplikasi terdaftar (tanpa secret) |
+| `POST` | `/admin/two-factors/reset` | Reset 2FA user yang terkunci (hapus secret & nonaktifkan) |
+
+Header yang dibutuhkan:
 ```
-x-client-id: <client-id-aplikasi>
-x-client-secret: <client-secret-aplikasi>
+x-admin-key: <ADMIN_API_KEY>
 ```
 
-### Auth
+### Auth (butuh header `x-client-id` & `x-client-secret`)
 
 | Method | Endpoint | Deskripsi |
 |--------|----------|-----------|
@@ -332,7 +425,7 @@ x-client-secret: <client-secret-aplikasi>
 | `GET` | `/auth/users` | Ambil semua user aplikasi ini |
 | `GET` | `/auth/users/:userId` | Ambil detail user by ID |
 
-### Two-Factors
+### Two-Factors (butuh header `x-client-id` & `x-client-secret`)
 
 | Method | Endpoint | Deskripsi |
 |--------|----------|-----------|
@@ -340,6 +433,12 @@ x-client-secret: <client-secret-aplikasi>
 | `POST` | `/two-factors/verify` | Konfirmasi setup dengan OTP pertama |
 | `POST` | `/two-factors/validate` | Validasi OTP saat login |
 | `POST` | `/two-factors/disable` | Nonaktifkan 2FA |
+
+Header yang dibutuhkan untuk Auth & Two-Factors:
+```
+x-client-id: <client-id-aplikasi>
+x-client-secret: <client-secret-aplikasi>
+```
 
 ---
 
@@ -373,7 +472,7 @@ x-client-secret: <client-secret-aplikasi>
 │  │                  │<─────────────────>│  - Manage secrets │   │
 │  └──────────────────┘                   │  - Generate QR    │   │
 │                                          │  - Validate OTP   │   │
-│                                          │                   │   │
+│                                          │  - Admin API      │   │
 │                                          └────────┬──────────┘   │
 │                                                   │              │
 │                                          ┌────────▼──────────┐   │
@@ -387,7 +486,26 @@ x-client-secret: <client-secret-aplikasi>
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### Sequence Diagram Login dengan 2FA
+### Sequence Diagram: Registrasi Aplikasi Baru
+
+```
+Admin/DevOps                          BE Authenticator
+│                                         │
+│── POST /admin/client-apps ────────────>│
+│   Header: x-admin-key                  │
+│   Body: { "name": "App Saya" }         │
+│                                         │ Generate clientId (dari name + random)
+│                                         │ Generate clientSecret (random 64 hex)
+│                                         │ Hash secret dengan bcrypt
+│                                         │ Simpan ke DB
+│                                         │
+│<── { clientId, clientSecret } ─────────│
+│    (secret hanya tampil sekali!)        │
+│                                         │
+│── Simpan di env BE Aplikasi            │
+```
+
+### Sequence Diagram: Login dengan 2FA
 
 ```
 FE              BE App          BE Authenticator    Google Auth App
@@ -426,13 +544,17 @@ FE              BE App          BE Authenticator    Google Auth App
 
 1. **Jangan expose BE Authenticator ke public internet.** Ini adalah internal service — hanya BE aplikasi Anda yang boleh memanggil.
 
-2. **Simpan `clientSecret` dengan aman.** Gunakan secret manager (AWS Secrets Manager, Vault, dsb.), jangan hardcode di code.
+2. **`clientSecret` di-hash dengan bcrypt** sebelum disimpan ke database. Secret hanya ditampilkan sekali saat registrasi. Jika hilang, harus register aplikasi baru.
 
-3. **`ENCRYPTION_KEY` harus 32 bytes (64 karakter hex).** Jika bocor, semua secret TOTP di database bisa didekripsi. Rotate key secara berkala.
+3. **`ADMIN_API_KEY` harus kuat dan rahasia.** Ini melindungi endpoint registrasi aplikasi. Jangan bagikan ke siapapun selain admin/DevOps.
 
-4. **Backup codes hanya ditampilkan sekali** saat setup. Pastikan FE memberi tahu user untuk menyimpannya. Jika user kehilangan akses ke authenticator app dan backup codes, 2FA tidak bisa dinonaktifkan (perlu admin reset manual).
+4. **`ENCRYPTION_KEY` harus 32 bytes (64 karakter hex).** Jika bocor, semua secret TOTP di database bisa didekripsi. Rotate key secara berkala.
 
-5. **Rate limiting.** Tambahkan rate limiting di endpoint `/validate` di sisi BE Aplikasi Anda untuk mencegah brute force OTP.
+5. **Backup codes hanya ditampilkan sekali** saat setup. Pastikan FE memberi tahu user untuk menyimpannya. Jika user kehilangan akses ke authenticator app dan backup codes, 2FA tidak bisa dinonaktifkan (perlu admin reset manual).
+
+6. **Rate limiting.** Tambahkan rate limiting di endpoint `/validate` di sisi BE Aplikasi Anda untuk mencegah brute force OTP.
+
+7. **Simpan `clientSecret` dengan aman di BE Aplikasi.** Gunakan secret manager (AWS Secrets Manager, Vault, dsb.), jangan hardcode di code.
 
 ---
 

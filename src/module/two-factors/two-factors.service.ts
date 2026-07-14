@@ -5,7 +5,6 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import * as QRCode from 'qrcode';
 import type { ClientAppContext } from '../../common/types/client-app.interface';
@@ -26,10 +25,7 @@ import {
 export class TwoFactorsService {
   private readonly logger = new Logger(TwoFactorsService.name);
 
-  constructor(
-    private readonly twoFactorsRepository: TwoFactorsRepository,
-    private readonly configService: ConfigService,
-  ) {}
+  constructor(private readonly twoFactorsRepository: TwoFactorsRepository) {}
 
   async setup(dto: SetupTwoFactorDto, clientApp: ClientAppContext): Promise<SetupTwoFactorResult> {
     this.logger.log(`Setting up 2FA for user ${dto.userId} [app: ${clientApp.name}]`);
@@ -43,11 +39,17 @@ export class TwoFactorsService {
 
     await this.twoFactorsRepository.upsertSecret(dto.userId, secretEncrypted, backupCodes);
 
-    const appName = this.configService.get<string>('APP_NAME', 'Authenticator');
-    const otpauth = generateURI({ issuer: appName, label: user.email, secret });
+    const issuer = clientApp.name;
+    const otpauth = generateURI({ issuer, label: user.email, secret });
     const qrCodeDataUrl = await QRCode.toDataURL(otpauth);
 
-    return { userId: user.id, qrCodeDataUrl, manualEntryKey: secret, backupCodes };
+    return {
+      userId: user.id,
+      username: user.username,
+      qrCodeDataUrl,
+      manualEntryKey: secret,
+      backupCodes,
+    };
   }
 
   async verify(
@@ -77,7 +79,12 @@ export class TwoFactorsService {
     await this.twoFactorsRepository.markSecretVerified(dto.userId);
     await this.twoFactorsRepository.enableTwoFactor(dto.userId);
 
-    return { success: true, message: 'Two factor authentication enabled successfully' };
+    return {
+      userId: user.id,
+      username: user.username,
+      success: true,
+      message: 'Two factor authentication enabled successfully',
+    };
   }
 
   async validateOtp(dto: ValidateOtpDto, clientApp: ClientAppContext): Promise<ValidateOtpResult> {
@@ -94,7 +101,7 @@ export class TwoFactorsService {
     if (!secret) throw new UnprocessableEntityException('Two factor secret not found');
 
     const { valid } = verifySync({ token: dto.token, secret: decrypt(secret.secretEncrypted) });
-    return { valid };
+    return { userId: user.id, username: user.username, valid };
   }
 
   async disable(
@@ -121,6 +128,11 @@ export class TwoFactorsService {
 
     await this.twoFactorsRepository.disableTwoFactor(dto.userId);
 
-    return { success: true, message: 'Two factor authentication disabled successfully' };
+    return {
+      userId: user.id,
+      username: user.username,
+      success: true,
+      message: 'Two factor authentication disabled successfully',
+    };
   }
 }
